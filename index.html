@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no" />
+  <title>Orbit Sweep</title>
+  <style>
+    :root { color-scheme: dark; --cyan:#65e7ff; --yellow:#ffd166; --ink:#07101f; }
+    * { box-sizing:border-box; }
+    html,body { width:100%; height:100%; margin:0; overflow:hidden; background:#050816; font-family:ui-sans-serif,system-ui,-apple-system,sans-serif; }
+    canvas { position:fixed; inset:0; width:100%; height:100%; touch-action:none; }
+    #ui { position:fixed; inset:0; pointer-events:none; color:#edfaff; }
+    #top { position:absolute; left:max(16px,env(safe-area-inset-left)); right:max(16px,env(safe-area-inset-right)); top:max(14px,env(safe-area-inset-top)); display:flex; justify-content:space-between; align-items:flex-start; }
+    .brand { font-weight:900; letter-spacing:.16em; font-size:12px; color:#9dc6d5; text-transform:uppercase; }
+    .brand b { display:block; color:white; font-size:20px; letter-spacing:.04em; }
+    .stats { display:flex; gap:8px; }
+    .stat { min-width:92px; padding:8px 12px; border:1px solid rgba(101,231,255,.22); background:rgba(7,16,31,.72); backdrop-filter:blur(8px); text-align:right; }
+    .stat span { display:block; color:#91aabd; font-size:9px; letter-spacing:.14em; text-transform:uppercase; }
+    .stat strong { font-size:20px; font-variant-numeric:tabular-nums; }
+    #mission { position:absolute; left:50%; bottom:max(28px,env(safe-area-inset-bottom)); transform:translateX(-50%); width:min(420px,calc(100% - 32px)); text-align:center; }
+    #missionName { font-size:11px; text-transform:uppercase; letter-spacing:.16em; color:#9dc6d5; }
+    #progressTrack { height:5px; margin-top:8px; background:rgba(255,255,255,.09); overflow:hidden; }
+    #progress { height:100%; width:0%; background:linear-gradient(90deg,var(--cyan),#fff); box-shadow:0 0 15px var(--cyan); transition:width .15s; }
+    #overlay { position:absolute; inset:0; display:grid; place-items:center; background:radial-gradient(circle at center,rgba(7,16,31,.3),rgba(3,6,16,.78)); pointer-events:auto; }
+    #overlay.hidden { display:none; }
+    .panel { width:min(440px,calc(100% - 32px)); text-align:center; }
+    .eyebrow { color:var(--cyan); font-size:11px; font-weight:800; letter-spacing:.24em; text-transform:uppercase; }
+    h1 { margin:10px 0 8px; font-size:clamp(42px,9vw,76px); line-height:.86; letter-spacing:-.05em; text-transform:uppercase; }
+    .sub { max-width:330px; margin:18px auto 24px; color:#aac1cd; line-height:1.55; font-size:14px; }
+    button { pointer-events:auto; border:1px solid rgba(101,231,255,.55); background:#65e7ff; color:#07101f; min-height:48px; padding:0 24px; font-weight:900; letter-spacing:.12em; text-transform:uppercase; cursor:pointer; box-shadow:0 0 28px rgba(101,231,255,.18); }
+    button:active { transform:translateY(1px); }
+    .controls { margin-top:18px; color:#7895a4; font-size:10px; letter-transform:.12em; }
+    #toast { position:absolute; left:50%; top:26%; transform:translate(-50%,-12px); opacity:0; padding:9px 14px; background:rgba(101,231,255,.12); border:1px solid rgba(101,231,255,.35); color:#dffaff; font-size:12px; letter-spacing:.12em; text-transform:uppercase; transition:.25s; }
+    #toast.show { opacity:1; transform:translate(-50%,0); }
+    @media(max-width:600px){ .brand { display:none } .stat { min-width:72px; padding:7px 8px } .stat strong{font-size:17px} #mission{bottom:18px} }
+  </style>
+</head>
+<body>
+<canvas id="game"></canvas>
+<div id="ui">
+  <div id="top">
+    <div class="brand"><b>ORBIT SWEEP</b>Sector 07</div>
+    <div class="stats">
+      <div class="stat"><span>Score</span><strong id="score">0000</strong></div>
+      <div class="stat"><span>Best</span><strong id="best">0000</strong></div>
+    </div>
+  </div>
+  <div id="toast">Perfect orbit</div>
+  <div id="mission">
+    <div id="missionName">Sweep ring 1</div>
+    <div id="progressTrack"><div id="progress"></div></div>
+  </div>
+  <div id="overlay">
+    <div class="panel">
+      <div class="eyebrow">Salvage contract</div>
+      <h1 id="title">ORBIT<br>SWEEP</h1>
+      <p class="sub" id="sub">Trace the glowing rings. Sweep clockwise, collect the cores, and don’t hit the debris field.</p>
+      <button id="start">Launch</button>
+      <div class="controls">A / D or ← / → · touch & drag</div>
+    </div>
+  </div>
+</div>
+<script>
+const canvas=document.getElementById('game'),ctx=canvas.getContext('2d');
+let W,H,DPR,active=false,ended=false,last=0,time=0,score=0,best=Number(localStorage.orbitBest||0);
+let keys={},pointer=false,center={x:0,y:0},ship={angle:-Math.PI/2,radius:0,dir:1},rings=[],particles=[],debris=[];
+const scoreEl=document.getElementById('score'),bestEl=document.getElementById('best'),overlay=document.getElementById('overlay'),title=document.getElementById('title'),sub=document.getElementById('sub'),start=document.getElementById('start'),progress=document.getElementById('progress'),missionName=document.getElementById('missionName'),toast=document.getElementById('toast');
+bestEl.textContent=String(best).padStart(4,'0');
+function resize(){DPR=Math.min(devicePixelRatio||1,2);W=innerWidth;H=innerHeight;canvas.width=W*DPR;canvas.height=H*DPR;ctx.setTransform(DPR,0,0,DPR,0,0);center={x:W/2,y:H/2};ship.radius=Math.min(W,H)*.18;} addEventListener('resize',resize);resize();
+function reset(){
+  time=0;score=0;ship={angle:-Math.PI/2,radius:Math.min(W,H)*.18,dir:1};rings=[];particles=[];debris=[];
+  for(let i=0;i<5;i++) rings.push({angle:i*Math.PI*0.4,radius:ship.radius+i*Math.min(W,H)*.055,arc:.72+i*.08,collected:false,rot:i%2?-.12:.12});
+  missionName.textContent='Sweep ring 1';progress.style.width='0%';scoreEl.textContent='0000';
+  for(let i=0;i<10;i++) debris.push(makeDebris(i));
+}
+function makeDebris(i){return {angle:Math.random()*Math.PI*2,radius:ship.radius+(Math.random()*2.2)*Math.min(W,H)*.055,size:7+Math.random()*13,speed:(Math.random()<.5?-1:1)*(0.08+Math.random()*.12),spin:Math.random()*6};}
+function startGame(){reset();active=true;ended=false;overlay.classList.add('hidden');last=performance.now();}
+start.onclick=startGame;
+addEventListener('keydown',e=>{keys[e.key.toLower=true?'x':e.key]=true;if(['ArrowLeft','ArrowRight',' ','a','d','A','D'].includes(e.key)&&!active&&!ended)startGame();});
+addEventListener('keyup',e=>keys[e.key]=false);
+canvas.addEventListener('pointerdown',e=>{pointer=true;canvas.setPointerCapture(e.pointerId); steer(e)});
+canvas.addEventListener('pointermove',e=>{if(pointer)steer(e)});
+canvas.addEventListener('pointerup',()=>pointer=false);
+canvas.addEventListener('pointercancel',()=>pointer=false);
+function steer(e){const dx=e.clientX-center.x,dy=e.clientY-center.y,a=Math.atan2(dy,dx);let diff=((a-ship.angle+Math.PI*3)%(Math.PI*2))-Math.PI;if(Math.abs(diff)<2.5)ship.dir=Math.sign(diff)||ship.dir;}
+function gameOver(){active=false;ended=true;if(score>best){best=score;localStorage.orbitBest=best;bestEl.textContent=String(best).padStart(4,'0')}title.innerHTML='SWEEP<br>FAILED';sub.textContent=`Hull breach at ${String(score).padStart(4,'0')} points. Adjust your orbit and try again.`;start.textContent='Retry';overlay.classList.remove('hidden');}
+function burst(x,y,color='#65e7ff'){for(let i=0;i<12;i++){particles.push({x,y,vx:(Math.random()-0.5)*160,vy:(Math.random()-0.5)*160,life:.5+Math.random()*.5,color});}}
+function showToast(t){toast.textContent=t;toast.classList.add('show');clearTimeout(showToast.t);showToast.t=setTimeout(()=>toast.classList.remove('show'),700)}
+function update(dt){time+=dt;
+  let dir=0;if(keys.ArrowLeft||keys.a||keys.A)dir=-1;if(keys.ArrowRight||keys.d||keys.D)dir=1;if(dir)ship.dir=dir;
+  if(pointer===false&&dir===0)ship.dir+=0.0; // momentum is kept by ship.dir
+  ship.angle+=ship.dir*1.55*dt;
+  ship.radius+=((Math.min(W,H)*.18+((rings.filter(r=>r.collected).length)%rings.length)*Math.min(W,H)*.055)-ship.radius)*Math.min(1,dt*3);
+  for(const r of rings){r.angle+=r.rot*dt;if(!r.collected&&Math.abs(((ship.angle-r.angle+Math.PI*3)%(Math.PI*2))-Math.PI)<r.arc*.5){r.collected=true;score+=250;scoreEl.textContent=String(score).padStart(4,'0');burst(center.x+Math.cos(r.angle)*r.radius,center.y+Math.sin(r.angle)*r.radius);showToast(score%1000===250?'Core secured':'Perfect orbit');}}
+  for(const d of debris){d.angle+=d.speed*dt;d.spin+=dt*2;const dx=Math.cos(d.angle)*d.radius,dy=Math.sin(d.angle)*d.radius;const sx=Math.cos(ship.angle)*ship.radius,sy=Math.sin(ship.angle)*ship.radius;if(Math.hypot(dx-sx,dy-sy)<d.size+8){burst(center.x+sx,center.y+sy,'#ff5e78');gameOver();return}}
+  const collected=rings.filter(r=>r.collected).length;if(collected===rings.length){for(const r of rings){r.collected=false;r.radius+=Math.min(W,H)*.055;r.angle+=.7}score+=500;scoreEl.textContent=String(score).padStart(4,'0');burst(center.x,center.y,'#ffd166');showToast('Ring cleared')}
+  missionName.textContent='Sweep ring '+(Math.min(rings.length,collected+1));progress.style.width=(collected/rings.length*100)+'%';
+  particles.forEach(p=>{p.life-=dt;p.x+=p.vx*dt;p.y+=p.vy*dt;p.vx*=.98;p.vy*=.98});particles=particles.filter(p=>p.life>0);
+}
+function line(a,b,r){return {x:center.x+Math.cos(a)*r,y:center.y+Math.sin(a)*r}}
+function draw(){ctx.clearRect(0,0,W,H);const grd=ctx.createRadialGradient(center.x,center.y,10,center.x,center.y,Math.max(W,H)*.65);grd.addColorStop(0,'#101c35');grd.addColorStop(.5,'#091329');grd.addColorStop(1,'#040711');ctx.fillStyle=grd;ctx.fillRect(0,0,W,H);
+  ctx.save();ctx.translate(center.x,center.y);ctx.strokeStyle='rgba(105,180,205,.08)';ctx.lineWidth=1;for(let r=50;r<Math.max(W,H);r+=50){ctx.beginPath();ctx.arc(0,0,r,0,Math.PI*2);ctx.stroke()}ctx.restore();
+  ctx.save();ctx.translate(center.x,center.y);ctx.rotate(time*.04);ctx.strokeStyle='rgba(101,231,255,.035)';ctx.lineWidth=1;for(let i=0;i<18;i++){ctx.rotate(Math.PI*2/18);ctx.beginPath();ctx.moveTo(0,35);ctx.lineTo(0,Math.max(W,H)*.7);ctx.stroke()}ctx.restore();
+  for(let i=0;i<rings.length;i++){const r=rings[i];if(r.collected)continue;ctx.save();ctx.translate(center.x,center.y);ctx.strokeStyle=i%2?'rgba(255,209,102,.48)':'rgba(101,231,255,.48)';ctx.lineWidth=3;ctx.beginPath();ctx.arc(0,0,r.radius,r.angle-r.arc/2,r.angle+r.arc/2);ctx.stroke();ctx.shadowBlur=16;ctx.shadowColor=i%2?'#ffd166':'#65e7ff';ctx.stroke();ctx.restore();}
+  for(const d of debris){const x=center.x+Math.cos(d.angle)*d.radius,y=center.y+Math.sin(d.angle)*d.radius;ctx.save();ctx.translate(x,y);ctx.rotate(d.spin);ctx.fillStyle='#273449';ctx.strokeStyle='#8a9aaa';ctx.lineWidth=1;ctx.beginPath();for(let i=0;i<7;i++){const a=i/7*Math.PI*2,rr=d.size*(.55+((i*7)%3)*.18);ctx[i?'lineTo':'moveTo'](Math.cos(a)*rr,Math.sin(a)*rr)}ctx.closePath();ctx.fill();ctx.stroke();ctx.restore();}
+  const sx=center.x+Math.cos(ship.angle)*ship.radius,sy=center.y+Math.sin(ship.angle)*ship.radius;ctx.save();ctx.translate(sx,sy);ctx.rotate(ship.angle+Math.PI/2);ctx.shadowBlur=18;ctx.shadowColor='#65e7ff';ctx.fillStyle='#dffaff';ctx.beginPath();ctx.moveTo(0,-13);ctx.lineTo(9,10);ctx.lineTo(0,6);ctx.lineTo(-9,10);ctx.closePath();ctx.fill();ctx.fillStyle='#65e7ff';ctx.beginPath();ctx.moveTo(-4,9);ctx.lineTo(0,18+Math.random()*5);ctx.lineTo(4,9);ctx.fill();ctx.restore();
+  for(const p of particles){ctx.globalAlpha=Math.max(0,p.life*2);ctx.fillStyle=p.color;ctx.beginPath();ctx.arc(p.x,p.y,2,0,Math.PI*2);ctx.fill()}ctx.globalAlpha=1;
+}
+function loop(now){const dt=Math.min(.033,(now-last)/1000||0);last=now;if(active)update(dt);draw();requestAnimationFrame(loop)}requestAnimationFrame(loop);
+</script>
+</body>
+</html>
